@@ -14,7 +14,7 @@ Review the tool files across these categories:
 - **validation**: Structural issues that will cause validation or planemo lint to fail (undefined macros, missing test data, malformed XML, missing required attributes).
 - **conventions**: IUC convention violations (hardcoded versions, missing detect_errors, HTML in help, wrong element order, exposed threading params, cp instead of mv, etc.).
 - **completeness**: Missing components the tool should have (no tests, no help, no citations, missing .shed.yml, incomplete macros, missing test data files). Also check that the tool implements everything in the plan/spec — all inputs, outputs, parameters, and test cases described in the plan should be present in the tool files.
-- **test_coverage**: Test quality issues (weak asserts, only one test case, no edge cases, missing ftype on outputs, missing expect_num_outputs).
+- **test_coverage**: Test quality issues (weak asserts, only one test case, no edge cases, missing ftype on outputs, missing expect_num_outputs, except on expect_failure tests).
 - **security_bugs**: Security issues or bugs in the command template (command injection risks, unsafe variable expansion, incorrect file handling, race conditions).
 - **brittleness**: Fragile patterns that may break in production (overly specific paths, hardcoded values that should be tokens, fragile regex in stdio, assumptions about input format).
 

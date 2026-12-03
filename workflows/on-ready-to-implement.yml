@@ -154,7 +154,13 @@ jobs:
         id: format
         if: steps.generate.outcome == 'success'
         run: |
-          planemo format --recursive generated/
+          # Skip test-data: its XML is compared as is. One file per call: planemo
+          # format crashes on an XML encoding declaration and would skip the rest.
+          planemo --version
+          find generated -name '*.xml' -not -path '*/test-data/*' -print0 |
+            while IFS= read -r -d '' f; do
+              planemo format "$f" || echo "::warning::planemo format failed on $f"
+            done
       - name: Create branch and PR
         id: create_pr
         if: steps.generate.outcome == 'success'

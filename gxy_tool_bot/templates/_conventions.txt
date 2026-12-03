@@ -6,7 +6,7 @@
 - Use `detect_errors="aggressive"` on the `<command>` element. Do not include a `<stdio>` element unless you need `<regex>` rules for stdout/stderr pattern matching — `detect_errors="aggressive"` replaces `<exit_code>` rules.
 - Use `format="markdown"` on the `<help>` element: `<help format="markdown"><![CDATA[ ... ]]></help>`.
 - For CLI parameters, prefer `argument="--flag"` (Galaxy auto-derives the internal name from the flag). Use `name="..."` only when the parameter doesn't map to a single CLI flag (e.g. conditional layout choices, internal Galaxy options). Provide both `name` and `argument` only when the auto-derived name would be invalid in Cheetah (e.g. flag starts with a digit).
-- Include `expect_num_outputs` on every `<test>` element.
+- Include `expect_num_outputs` on every `<test>` element, except tests with `expect_failure="true"` (planemo lint rejects it there).
 - Use `@TOOL_VERSION@+galaxy@VERSION_SUFFIX@` for the tool version, not hardcoded strings.
 - Use `search_bio_tools` to look up the tool in the bio.tools registry before adding a `<xref type="bio.tools">` element. Only include the xref if a matching entry is found — do not guess the bio.tools ID. If the tool is not in bio.tools, omit the xref entirely.
 - Tool IDs must be lowercase `[a-z0-9_-]` only (e.g. `mytool_align`, not `MyTool-Align`).
