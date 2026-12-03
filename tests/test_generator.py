@@ -554,6 +554,24 @@ def test_validate_drops_preexisting_errors() -> None:
     assert len(after) == 1 and "expect_num_outputs" in after[0]
 
 
+def test_validate_version_bump_keeps_hardcoded_version_preexisting() -> None:
+    from gxy_tool_bot.validation import _validate
+    xml = b"""<tool id="test" name="Test" version="1.2">
+    <command detect_errors="aggressive">test</command>
+    <help format="markdown">Help</help>
+</tool>"""
+    before = validate_generated_files([GeneratedFile(path="test.xml", content=xml)]).errors
+    assert any("hardcoded" in e for e in before)
+    bumped = [GeneratedFile(path="test.xml", content=xml.replace(b"1.2", b"1.3"))]
+    assert _validate(bumped, before).valid is True
+
+
+def test_validation_cheetah_in_other_macros_file() -> None:
+    macros = b'<macros><xml name="m">#if $a\nx\n#end if</xml></macros>'
+    result = validate_generated_files([GeneratedFile(path="macros_for_testing.xml", content=macros)])
+    assert any("Cheetah" in e or "#if" in e for e in result.errors)
+
+
 def test_validation_missing_help_format() -> None:
     """Help without format=markdown should fail."""
     xml = b"""<?xml version="1.0"?>

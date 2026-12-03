@@ -242,14 +242,15 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
         version = root.get("version", "")
         if version and not version.startswith("@"):
             errors.append(
-                f"Tool version '{version}' in {path} appears hardcoded — "
+                # No version in the text: a bump must still match the pre-existing error
+                f"Tool version in {path} appears hardcoded — "
                 "use @TOOL_VERSION@+galaxy@VERSION_SUFFIX@ token from macros.xml."
             )
 
     # Check for Cheetah directives inside <xml> macros (should be <token> instead)
     cheetah_re = re.compile(r'#(?:if|for|while|set|return)\b')
     for path, root in xml_contents.items():
-        if "macros.xml" not in path:
+        if root.tag != "macros":
             continue
         for xml_macro in root.iter("xml"):
             macro_name = xml_macro.get("name", "unnamed")
