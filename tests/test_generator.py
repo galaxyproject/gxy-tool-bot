@@ -488,6 +488,90 @@ def test_validation_missing_expect_num_outputs() -> None:
     assert any("expect_num_outputs" in e for e in result.errors)
 
 
+def test_validation_expect_failure_needs_no_expect_num_outputs() -> None:
+    """planemo lint rejects expect_num_outputs on expect_failure tests."""
+    xml = b"""<?xml version="1.0"?>
+<tool id="test" name="Test" version="@TOOL_VERSION@+galaxy0">
+    <command detect_errors="aggressive">test</command>
+    <inputs><param name="input" type="data" format="fasta"/></inputs>
+    <outputs><data name="output" format="fasta"/></outputs>
+    <tests><test expect_failure="true"><param name="input" value="s.fa"/></test></tests>
+    <help format="markdown">Help</help>
+</tool>"""
+    files = [
+        GeneratedFile(path="test.xml", content=xml),
+        GeneratedFile(path="test-data/s.fa", content=b">s\nA"),
+    ]
+    result = validate_generated_files(files)
+    assert not any("expect_num_outputs" in e for e in result.errors)
+    # Galaxy reads the attribute as a boolean
+    files[0] = GeneratedFile(path="test.xml", content=xml.replace(b'"true"', b'"True"'))
+    assert not any("expect_num_outputs" in e for e in validate_generated_files(files).errors)
+
+
+def test_validation_macro_in_other_macros_file_ok() -> None:
+    """Macros may live in any imported <macros> file, e.g. macros_for_testing.xml."""
+    xml = b"""<?xml version="1.0"?>
+<tool id="test" name="Test" version="@TOOL_VERSION@+galaxy0">
+    <macros>
+        <import>macros.xml</import>
+        <import>macros_for_testing.xml</import>
+    </macros>
+    <command detect_errors="aggressive">test</command>
+    <tests><test expect_num_outputs="1"><expand macro="test_asserts"/></test></tests>
+    <help format="markdown">Help</help>
+</tool>"""
+    files = [
+        GeneratedFile(path="test.xml", content=xml),
+        GeneratedFile(path="macros.xml", content=b"<macros/>"),
+        GeneratedFile(
+            path="macros_for_testing.xml",
+            content=b'<macros><xml name="test_asserts"><output name="o"/></xml></macros>',
+        ),
+    ]
+    result = validate_generated_files(files)
+    assert not any("test_asserts" in e for e in result.errors)
+    # The macros file is not checked as a tool
+    assert not any("macros_for_testing.xml" in e for e in result.errors)
+
+
+def test_validate_drops_preexisting_errors() -> None:
+    from gxy_tool_bot.validation import _validate
+    xml = b"""<tool id="test" name="Test" version="@TOOL_VERSION@+galaxy0">
+    <command>test</command>
+    <help format="markdown">Help</help>
+</tool>"""
+    files = [GeneratedFile(path="test.xml", content=xml)]
+    errors = validate_generated_files(files).errors
+    assert any("detect_errors" in e for e in errors)
+    assert _validate(files, errors).valid is True
+    assert _validate(files, None).errors == errors
+    # A new copy of a pre-existing error is still reported
+    two = xml.replace(b"<command>", b"<tests><test/><test/></tests><command>")
+    one = xml.replace(b"<command>", b"<tests><test/></tests><command>")
+    before = validate_generated_files([GeneratedFile(path="test.xml", content=one)]).errors
+    after = _validate([GeneratedFile(path="test.xml", content=two)], before).errors
+    assert len(after) == 1 and "expect_num_outputs" in after[0]
+
+
+def test_validate_version_bump_keeps_hardcoded_version_preexisting() -> None:
+    from gxy_tool_bot.validation import _validate
+    xml = b"""<tool id="test" name="Test" version="1.2">
+    <command detect_errors="aggressive">test</command>
+    <help format="markdown">Help</help>
+</tool>"""
+    before = validate_generated_files([GeneratedFile(path="test.xml", content=xml)]).errors
+    assert any("hardcoded" in e for e in before)
+    bumped = [GeneratedFile(path="test.xml", content=xml.replace(b"1.2", b"1.3"))]
+    assert _validate(bumped, before).valid is True
+
+
+def test_validation_cheetah_in_other_macros_file() -> None:
+    macros = b'<macros><xml name="m">#if $a\nx\n#end if</xml></macros>'
+    result = validate_generated_files([GeneratedFile(path="macros_for_testing.xml", content=macros)])
+    assert any("Cheetah" in e or "#if" in e for e in result.errors)
+
+
 def test_validation_missing_help_format() -> None:
     """Help without format=markdown should fail."""
     xml = b"""<?xml version="1.0"?>

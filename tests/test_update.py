@@ -228,7 +228,7 @@ def test_update_tool_stages_files(tmp_path) -> None:
     """Staging copies the tool dir verbatim; the API call itself is stubbed."""
     src = tmp_path / "tools" / "seqtk"
     (src / "test-data").mkdir(parents=True)
-    (src / "seqtk.xml").write_text("<tool/>")
+    (src / "seqtk.xml").write_text("<tool><command/></tool>")
     (src / "test-data" / "x.bin").write_bytes(b"\x00\x01\xff")
 
     out = tmp_path / "generated"
@@ -248,6 +248,7 @@ def test_update_tool_stages_files(tmp_path) -> None:
 
     def fake_loop(**kw):
         captured["file_writer"] = kw["file_writer"]
+        captured["preexisting_errors"] = kw["preexisting_errors"]
         return (
             AgentResult(
                 content="done", tool_call_trace=[], iterations=1,
@@ -271,10 +272,12 @@ def test_update_tool_stages_files(tmp_path) -> None:
         af.run_agent_with_validation = orig_loop
 
     # Files were copied verbatim to the output dir, bytes intact.
-    assert (out / "seqtk.xml").read_text() == "<tool/>"
+    assert (out / "seqtk.xml").read_text() == "<tool><command/></tool>"
     assert (out / "test-data" / "x.bin").read_bytes() == b"\x00\x01\xff"
     # And tracked in the writer so they land in the PR.
     assert captured["file_writer"].files["test-data/x.bin"] == b"\x00\x01\xff"
+    # Errors the tool already had are passed on, to be ignored
+    assert any("detect_errors" in e for e in captured["preexisting_errors"])
 
 
 def test_generate_update_plan_empty_dir(tmp_path) -> None:
@@ -310,3 +313,38 @@ def test_update_commit_message_fallbacks() -> None:
     assert "seqtk" in msg and "#7" in msg
     body = _fallback_pr_body("update", "seqtk", 7)
     assert "seqtk" in body and "#7" in body
+
+
+def test_feedback_keeps_errors_already_on_the_pr(tmp_path) -> None:
+    """Feedback starts from the PR head, which may hold the bot's own earlier
+    errors, so nothing is treated as pre-existing there."""
+    import gxy_tool_bot.address_feedback as af
+    from gxy_tool_bot.agent_loop import AgentResult
+    from gxy_tool_bot.validation import ValidationResult
+
+    tool = tmp_path / "seqtk"
+    tool.mkdir()
+    (tool / "seqtk.xml").write_text("<tool><command/></tool>")
+    captured: dict = {}
+
+    class _FakeClient:
+        def __init__(self, *a, **kw): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_loop(**kw):
+        captured.update(kw)
+        return (AgentResult(content="done", tool_call_trace=[], iterations=1, terminated_naturally=True),
+                [], ValidationResult(valid=True, errors=[]), 0)
+
+    orig_client, orig_loop = af.ApiClient, af.run_agent_with_validation
+    af.ApiClient, af.run_agent_with_validation = _FakeClient, fake_loop
+    try:
+        af._run_edit_agent(
+            tool_dir=tool, config=_config(), api_key="k", system_prompt="s",
+            user_prompt="u", no_files_nudge="n", existing_files={"seqtk.xml": ""},
+            mode="feedback",
+        )
+    finally:
+        af.ApiClient, af.run_agent_with_validation = orig_client, orig_loop
+    assert captured["preexisting_errors"] is None

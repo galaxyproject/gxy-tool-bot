@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
@@ -62,10 +63,10 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
     Lightweight post-generation validation (no planemo):
     - XML well-formedness check on all .xml files
     - Check that test data files referenced in <tests> blocks exist
-    - Check that macro tokens referenced in tool XML are defined in macros XML
+    - Check that macro tokens referenced in tool XML are defined in a <macros> file
     - Check that <help> sections use Markdown, not HTML
     - Check detect_errors="aggressive" on <command>
-    - Check expect_num_outputs on every <test>
+    - Check expect_num_outputs on every <test> not expecting failure
     - Check help format="markdown" attribute
     - Check tool ID is lowercase [a-z0-9_-]
     - Check version uses @TOOL_VERSION@ token
@@ -144,7 +145,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
     # Check macro token references
     macro_tokens: set[str] = set()
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             for token in root.iter("token"):
                 name = token.get("name")
                 if name:
@@ -159,7 +160,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
                     macro_tokens.add(name)
 
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         # Search for macro imports and token usage
         raw = ET.tostring(root, encoding="unicode")
@@ -177,7 +178,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
     html_tag_names = {"p", "br", "div", "span", "ul", "ol", "li", "table", "tr", "td", "th", "strong", "em", "b", "i"}
     html_tag_re = re.compile(r'<(?:p|br|div|span|h[1-6]|ul|ol|li|table|tr|td|th|a\s|strong|em|b>|i>)\b', re.IGNORECASE)
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         help_elem = root.find(".//help")
         if help_elem is not None:
@@ -194,7 +195,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check IUC conventions on tool XML files (not macros.xml)
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
 
         # detect_errors="aggressive" on <command>
@@ -211,7 +212,9 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
         tests_elem = root.find(".//tests")
         if tests_elem is not None:
             for test in tests_elem.findall("test"):
-                if "expect_num_outputs" not in test.attrib:
+                # planemo lint rejects expect_num_outputs on expect_failure tests
+                expect_failure = test.get("expect_failure", "").lower() in ("true", "yes", "on", "1")
+                if "expect_num_outputs" not in test.attrib and not expect_failure:
                     errors.append(
                         f"<test> in {path} is missing expect_num_outputs attribute — "
                         "required by IUC conventions."
@@ -239,14 +242,15 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
         version = root.get("version", "")
         if version and not version.startswith("@"):
             errors.append(
-                f"Tool version '{version}' in {path} appears hardcoded — "
+                # No version in the text: a bump must still match the pre-existing error
+                f"Tool version in {path} appears hardcoded — "
                 "use @TOOL_VERSION@+galaxy@VERSION_SUFFIX@ token from macros.xml."
             )
 
     # Check for Cheetah directives inside <xml> macros (should be <token> instead)
     cheetah_re = re.compile(r'#(?:if|for|while|set|return)\b')
     for path, root in xml_contents.items():
-        if "macros.xml" not in path:
+        if root.tag != "macros":
             continue
         for xml_macro in root.iter("xml"):
             macro_name = xml_macro.get("name", "unnamed")
@@ -259,7 +263,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for optional="true" with a value attribute on params
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for param in root.iter("param"):
             if param.get("optional") == "true" and param.get("value") is not None:
@@ -271,7 +275,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for optional="false" — it's the default, so specifying it is redundant
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for param in root.iter("param"):
             if param.get("optional") == "false":
@@ -283,7 +287,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for display="checkboxes" on multi-select params
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for param in root.iter("param"):
             if param.get("display") == "checkboxes":
@@ -296,7 +300,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
     # Check for <stdio> with only <exit_code> children — detect_errors="aggressive" replaces this.
     # <stdio> with <regex> children is allowed (detect_errors doesn't cover stdout/stderr pattern matching).
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         stdio_elem = root.find(".//stdio")
         if stdio_elem is not None:
@@ -310,7 +314,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for boolean params with truevalue="true" (should be the CLI flag)
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for param in root.iter("param"):
             if param.get("type") == "boolean" and param.get("truevalue") == "true":
@@ -322,7 +326,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for <validator> on select type params — options are predefined so validators can never fail
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for param in root.iter("param"):
             if param.get("type") == "select" and param.find("validator") is not None:
@@ -334,7 +338,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for <output> elements in <test> blocks missing ftype
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         tests_elem = root.find(".//tests")
         if tests_elem is not None:
@@ -352,7 +356,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
     # but the bare "${tool.name} on ${on_string}" is redundant and triggers
     # planemo's OutputsLabelDuplicated warnings.
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for data_elem in root.iter("data"):
             label = data_elem.get("label", "")
@@ -367,7 +371,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
 
     # Check for 'cp' in command text — should use 'mv' instead to avoid stale copies
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         command_elem = root.find(".//command")
         if command_elem is not None and command_elem.text:
@@ -381,7 +385,7 @@ def validate_generated_files(files: list[GeneratedFile]) -> ValidationResult:
     # Only flag clear 404s — transient network errors are not validation failures.
     urls_to_check: list[tuple[str, str]] = []  # (url, description)
     for path, root in xml_contents.items():
-        if "macros.xml" in path:
+        if root.tag == "macros":
             continue
         for citation in root.iter("citation"):
             if citation.get("type") == "doi":
@@ -495,6 +499,21 @@ def _fold_strays(validation: ValidationResult, strays: list[str]) -> ValidationR
     return ValidationResult(valid=False, errors=validation.errors + stray_errors)
 
 
+def _validate(files: list[GeneratedFile], preexisting_errors: list[str] | None) -> ValidationResult:
+    validation = validate_generated_files(files)
+    if not preexisting_errors:
+        return validation
+    # Counted, so a new copy of an error the tool already had is still reported
+    left = Counter(preexisting_errors)
+    errors = []
+    for e in validation.errors:
+        if left[e]:
+            left[e] -= 1
+        else:
+            errors.append(e)
+    return ValidationResult(valid=not errors, errors=errors)
+
+
 def run_agent_with_validation(
     client: ApiClient,
     system_prompt: str,
@@ -507,6 +526,7 @@ def run_agent_with_validation(
     max_iterations_override: int | None = None,
     max_validation_retries_override: int | None = None,
     initial_messages: list[dict] | None = None,
+    preexisting_errors: list[str] | None = None,
 ) -> tuple[AgentResult, list[GeneratedFile], ValidationResult, int]:
     """
     Run the agent loop with validation retries. Shared by generate_tool and address_feedback.
@@ -524,6 +544,9 @@ def run_agent_with_validation(
     - initial_messages: when provided, starts the agent from this conversation history
       instead of a fresh system+user prompt. Used by the integrated review fix rounds
       to continue from the original agent's conversation. When None, starts fresh.
+    - preexisting_errors: validation errors the tool already had before the agent
+      ran (edit flows). They are dropped, so a version bump is not turned into a
+      rewrite of conventions the existing wrapper does not follow.
     - Returns (final AgentResult, files, ValidationResult, validation_retries).
     """
     temperature = config.api.temperature_generate
@@ -546,7 +569,7 @@ def run_agent_with_validation(
         GeneratedFile(path=p, content=c)
         for p, c in sorted(file_writer.files.items())
     ]
-    validation = validate_generated_files(files)
+    validation = _validate(files, preexisting_errors)
 
     # Detect files on disk that the agent hasn't explicitly tracked (e.g. left
     # behind by run_in_conda). These fail validation until the agent tracks
@@ -636,7 +659,7 @@ def run_agent_with_validation(
             GeneratedFile(path=p, content=c)
             for p, c in sorted(file_writer.files.items())
         ]
-        validation = validate_generated_files(files)
+        validation = _validate(files, preexisting_errors)
         strays = _detect_strays(file_writer)
         validation = _fold_strays(validation, strays)
 

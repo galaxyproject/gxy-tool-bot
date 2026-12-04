@@ -218,7 +218,13 @@ jobs:
         id: format
         if: steps.address.outcome == 'success' && steps.isolation.outcome == 'success'
         run: |
-          planemo format --recursive "$RUNNER_TEMP/tool/"
+          # Skip test-data: its XML is compared as is. One file per call: planemo
+          # format crashes on an XML encoding declaration and would skip the rest.
+          planemo --version
+          find "$RUNNER_TEMP/tool" -name '*.xml' -not -path '*/test-data/*' -print0 |
+            while IFS= read -r -d '' f; do
+              planemo format "$f" || echo "::warning::planemo format failed on $f"
+            done
       - name: Collect result
         if: always()
         run: |

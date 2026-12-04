@@ -708,6 +708,7 @@ def run_integrated_review(
     no_files_nudge: str | None = None,
     write_tools: set[str] | None = None,
     plan_markdown: str | None = None,
+    preexisting_errors: list[str] | None = None,
 ) -> tuple[list[GeneratedFile], AgentResult, ValidationResult, ReviewResult | None]:
     """Run integrated review + fix rounds after generate/feedback.
 
@@ -771,6 +772,7 @@ def run_integrated_review(
             write_tools=write_tools,
             max_iterations_override=None,
             initial_messages=result.messages + [{"role": "user", "content": feedback_msg}],
+            preexisting_errors=preexisting_errors,
         )
 
         # Re-review the updated files — fresh context

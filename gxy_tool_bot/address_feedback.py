@@ -18,13 +18,18 @@ from gxy_tool_bot.api_client import ApiClient
 from gxy_tool_bot.config import BotConfig
 from gxy_tool_bot.generator import (
     FileWriter,
+    GeneratedFile,
     GeneratedTool,
     _build_tool_definitions,
     _load_template,
 )
 from gxy_tool_bot.github_client import Comment, GitHubClient, is_bot
 from gxy_tool_bot.utils import collect_ci_artifacts, read_tool_files
-from gxy_tool_bot.validation import ValidationResult, run_agent_with_validation
+from gxy_tool_bot.validation import (
+    ValidationResult,
+    run_agent_with_validation,
+    validate_generated_files,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -339,6 +344,11 @@ def _run_edit_agent(
 
     file_writer = FileWriter(tool_dir, mode=mode, env_scrub_names={config.api.api_key_env})
     _load_existing_files(file_writer, tool_dir, existing_files)
+    # Update runs start from the default branch, so errors there are not the bot's.
+    # Feedback starts from the PR head, which may hold the bot's own earlier errors.
+    preexisting_errors = validate_generated_files(
+        [GeneratedFile(path=p, content=c) for p, c in file_writer.files.items()]
+    ).errors if mode == "update" else None
 
     tools = _build_tool_definitions(file_writer, config)
 
@@ -354,6 +364,7 @@ def _run_edit_agent(
             write_tools=_WRITE_TOOLS,
             max_iterations_override=max_iterations_override,
             max_validation_retries_override=max_validation_retries_override,
+            preexisting_errors=preexisting_errors,
         )
 
     # Integrated self-review: if enabled, run review on the updated files
@@ -374,6 +385,7 @@ def _run_edit_agent(
             no_files_nudge=no_files_nudge,
             write_tools=_WRITE_TOOLS,
             plan_markdown=plan_markdown,
+            preexisting_errors=preexisting_errors,
         )
 
     generated = GeneratedTool(
